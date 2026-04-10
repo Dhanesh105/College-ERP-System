@@ -1,0 +1,521 @@
+// ============================================
+// PRISMA SCHEMA - College Management ERP
+// ============================================
+// Comprehensive schema covering all entities:
+// Departments, Courses, Batches, Users (RBAC),
+// Attendance, Grades, Timetable, Fees, Documents
+// ============================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider     = "postgresql"
+  url          = env("DATABASE_URL")
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  TEACHER
+  STUDENT
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  EXCUSED
+}
+
+enum FeeStatus {
+  PAID
+  PENDING
+  OVERDUE
+  WAIVED
+}
+
+enum ResultStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum DocumentType {
+  ID_PROOF
+  ADDRESS_PROOF
+  TRANSFER_CERTIFICATE
+  MARKSHEET
+  PHOTO
+  OTHER
+}
+
+enum Semester {
+  SEMESTER_1
+  SEMESTER_2
+  SEMESTER_3
+  SEMESTER_4
+  SEMESTER_5
+  SEMESTER_6
+  SEMESTER_7
+  SEMESTER_8
+}
+
+// ============================================
+// MODELS
+// ============================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  passwordHash  String    // bcrypt hashed
+  firstName     String
+  lastName      String
+  phone         String?
+  avatar        String?
+  role          UserRole  @default(STUDENT)
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  lastLogin     DateTime?
+
+  // One-to-One relations (role-specific)
+  studentProfile  StudentProfile?
+  teacherProfile  TeacherProfile?
+  adminProfile    AdminProfile?
+
+  // Auth sessions
+  sessions      Session[]
+  auditLogs     AuditLog[]
+
+  @@index([role])
+  @@index([email])
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+  @@map("sessions")
+}
+
+// ============================================
+// ACADEMIC STRUCTURE
+// ============================================
+
+model Department {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  code        String   @unique // e.g., "CS", "ME", "EE"
+  description String?
+  hodId       String?  @unique  // Head of Department (teacher)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations (FIXED: separate named relations)
+  hod              TeacherProfile?   @relation("DeptHod", fields: [hodId], references: [id], onDelete: SetNull)
+  courses          Course[]
+  batches          Batch[]
+  teachers         TeacherProfile[]  @relation("DeptTeacher")
+
+  @@map("departments")
+}
+
+model Course {
+  id            String     @id @default(cuid())
+  name          String
+  code          String     @unique // e.g., "CS101"
+  credits       Int
+  description   String?
+  syllabus      String?
+  semester      Semester
+  departmentId  String
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  // Relations (FIXED: added timetableSlots back-reference)
+  department         Department         @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  courseBatches      CourseBatch[]
+  grades             Grade[]
+  teacherCourses     TeacherCourse[]    @relation("TeacherCourseCourse")
+  attendanceRecords  AttendanceRecord[]
+  timetableSlots     TimetableSlot[]
+
+  @@index([departmentId])
+  @@index([code])
+  @@map("courses")
+}
+
+model Batch {
+  id           String   @id @default(cuid())
+  name         String   // e.g., "CS-A-2024"
+  academicYear String   // e.g., "2024-2025"
+  departmentId String
+  capacity     Int      @default(60)
+  startDate    DateTime
+  endDate      DateTime
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations (FIXED: added attendanceRecords back-ref)
+  department         Department         @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  courseBatches      CourseBatch[]
+  students           StudentProfile[]
+  timetableSlots     TimetableSlot[]
+  attendanceRecords  AttendanceRecord[]  @relation("BatchAttendance")
+
+  @@index([departmentId])
+  @@index([isActive])
+  @@map("batches")
+}
+
+// Many-to-Many: Course <-> Batch
+model CourseBatch {
+  id        String   @id @default(cuid())
+  courseId  String
+  batchId   String
+  createdAt DateTime @default(now())
+
+  course  Course  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  batch   Batch   @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, batchId])
+  @@map("course_batches")
+}
+
+// ============================================
+// STUDENT PROFILE
+// ============================================
+
+model StudentProfile {
+  id            String    @id @default(cuid())
+  userId        String    @unique
+  rollNumber    String    @unique
+  dateOfBirth   DateTime
+  gender        Gender
+  bloodGroup    String?
+  address       String?
+  city          String?
+  state         String?
+  pincode       String?
+  guardianName  String?
+  guardianPhone String?
+  guardianEmail String?
+  batchId       String
+  admissionDate DateTime  @default(now())
+  status        String    @default("ACTIVE") // ACTIVE, GRADUATED, DROPPED, SUSPENDED
+  cgpa          Float?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  batch              Batch              @relation(fields: [batchId], references: [id])
+  attendanceRecords  AttendanceRecord[]
+  grades             Grade[]
+  documents          StudentDocument[]
+  fees               FeeRecord[]
+
+  @@index([rollNumber])
+  @@index([batchId])
+  @@index([status])
+  @@map("student_profiles")
+}
+
+// ============================================
+// TEACHER PROFILE
+// ============================================
+
+model TeacherProfile {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  employeeId     String   @unique
+  departmentId   String?
+  designation    String   // e.g., Professor, Assistant Professor
+  specialization String?
+  joiningDate    DateTime @default(now())
+  qualification  String?
+  experience     Int?     // Years
+  salary         Float?
+  isHOD          Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Relations (FIXED: separate named relations for hod vs department)
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department         Department?         @relation("DeptTeacher", fields: [departmentId], references: [id])
+  hodForDepartment   Department?         @relation("DeptHod")
+  teacherCourses     TeacherCourse[]     @relation("TeacherCourseTeacher")
+  assignedClasses    AttendanceRecord[]  @relation("AssignedTeacher")
+  markedAttendance   AttendanceRecord[]  @relation("MarkedAttendance")
+  timetableSlots     TimetableSlot[]
+
+  @@index([employeeId])
+  @@index([departmentId])
+  @@map("teacher_profiles")
+}
+
+// ============================================
+// ADMIN PROFILE
+// ============================================
+
+model AdminProfile {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  staffId     String   @unique
+  designation String
+  department  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([staffId])
+  @@map("admin_profiles")
+}
+
+// ============================================
+// TEACHER-COURSE ASSIGNMENT (FIXED: added relation names)
+// ============================================
+
+model TeacherCourse {
+  id           String   @id @default(cuid())
+  teacherId    String
+  courseId     String
+  academicYear String
+  isPrimary    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  teacher  TeacherProfile  @relation("TeacherCourseTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
+  course   Course          @relation("TeacherCourseCourse", fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([teacherId, courseId, academicYear])
+  @@map("teacher_courses")
+}
+
+// ============================================
+// ATTENDANCE SYSTEM (FIXED: markedBy -> TeacherProfile + back-refs)
+// ============================================
+
+model AttendanceRecord {
+  id            String           @id @default(cuid())
+  teacherId     String
+  courseId      String
+  batchId       String
+  studentId     String
+  date          DateTime         @db.Date
+  status        AttendanceStatus @default(ABSENT)
+  remarks       String?
+  markedById    String
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  // Relations
+  teacher   TeacherProfile  @relation("AssignedTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
+  course    Course          @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  batch     Batch           @relation("BatchAttendance", fields: [batchId], references: [id], onDelete: Cascade)
+  student   StudentProfile  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  markedBy  TeacherProfile  @relation("MarkedAttendance", fields: [markedById], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, courseId, date])
+  @@index([date])
+  @@index([batchId])
+  @@index([courseId])
+  @@index([studentId])
+  @@map("attendance_records")
+}
+
+// ============================================
+// GRADING SYSTEM
+// ============================================
+
+model Grade {
+  id              String       @id @default(cuid())
+  studentId       String
+  courseId        String
+  semester        Semester
+  academicYear    String
+  internalMarks   Float?
+  externalMarks   Float?
+  totalMarks      Float?
+  grade           String?
+  gradePoint      Float?
+  credits         Int
+  gpa             Float?
+  status          ResultStatus @default(DRAFT)
+  remarks         String?
+  publishedAt     DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  student  StudentProfile  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  course   Course          @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, courseId, semester, academicYear])
+  @@index([studentId])
+  @@index([courseId])
+  @@index([semester])
+  @@map("grades")
+}
+
+// ============================================
+// TIMETABLE ENGINE
+// ============================================
+
+model TimetableSlot {
+  id           String   @id @default(cuid())
+  batchId      String
+  teacherId    String
+  courseId     String
+  dayOfWeek    Int      // 0=Monday, 6=Sunday
+  startTime    String   // "09:00"
+  endTime      String   // "10:00"
+  roomNumber   String?
+  semester     Semester
+  academicYear String
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  batch    Batch           @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  teacher  TeacherProfile  @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  course   Course          @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([batchId, dayOfWeek, startTime])
+  @@unique([teacherId, dayOfWeek, startTime])
+  @@unique([roomNumber, dayOfWeek, startTime])
+  @@index([batchId])
+  @@index([teacherId])
+  @@index([dayOfWeek])
+  @@map("timetable_slots")
+}
+
+// ============================================
+// FEE MANAGEMENT (FIXED: added feeRecords back-ref on FeeStructure)
+// ============================================
+
+model FeeStructure {
+  id             String   @id @default(cuid())
+  name           String
+  amount         Float
+  frequency      String   // ANNUAL, SEMESTER, MONTHLY
+  departmentId   String?
+  batchId        String?
+  dueDate        DateTime
+  academicYear   String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  feeRecords  FeeRecord[]
+
+  @@index([academicYear])
+  @@map("fee_structures")
+}
+
+model FeeRecord {
+  id              String    @id @default(cuid())
+  studentId       String
+  feeStructureId  String
+  amount          Float
+  amountPaid      Float     @default(0)
+  status          FeeStatus @default(PENDING)
+  paymentDate     DateTime?
+  paymentMethod   String?
+  transactionId   String?
+  receiptNumber   String?
+  remarks         String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  student       StudentProfile  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  feeStructure  FeeStructure    @relation(fields: [feeStructureId], references: [id], onDelete: Cascade)
+
+  @@index([studentId])
+  @@index([status])
+  @@map("fee_records")
+}
+
+// ============================================
+// DOCUMENT MANAGEMENT
+// ============================================
+
+model StudentDocument {
+  id           String       @id @default(cuid())
+  studentId    String
+  documentType DocumentType
+  fileName     String
+  fileUrl      String
+  fileSize     Int
+  mimeType     String
+  uploadedAt   DateTime     @default(now())
+  verified     Boolean      @default(false)
+  verifiedBy   String?
+  verifiedAt   DateTime?
+
+  student  StudentProfile  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([studentId])
+  @@map("student_documents")
+}
+
+// ============================================
+// AUDIT LOGS
+// ============================================
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  userId      String
+  action      String
+  entity      String
+  entityId    String?
+  oldValue    Json?
+  newValue    Json?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([entity])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ============================================
+// NOTIFICATIONS
+// ============================================
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  message   String
+  type      String
+  isRead    Boolean  @default(false)
+  data      Json?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([isRead])
+  @@map("notifications")
+}
